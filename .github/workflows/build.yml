@@ -1,0 +1,85 @@
+name: Build Multi-Arch Docker Image
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  ALPINE_VERSION: "3.22"
+  KIWI_VERSION: "v0.21.0"
+  GO_VERSION: "1.24.7"
+jobs:
+  build-amd64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      
+      - name: Build and push AMD64
+        run: |
+          VERSION=${KIWI_VERSION#v}
+          COMMIT_SHA=${GITHUB_SHA::7}
+          docker build \
+            --build-arg ALPINE_VERSION=${{ env.ALPINE_VERSION }} \
+            --build-arg KIWI_VERSION=${VERSION} \
+            --build-arg GO_VERSION=${{ env.GO_VERSION }} \
+            -t phddy/kiwi-mcp-server:${COMMIT_SHA}-amd64 \
+            .
+          docker push phddy/kiwi-mcp-server:${COMMIT_SHA}-amd64
+
+  build-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - uses: docker/setup-qemu-action@v3
+      
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      
+      - name: Build and push ARM64
+        run: |
+          VERSION=${KIWI_VERSION#v}
+          COMMIT_SHA=${GITHUB_SHA::7}
+          docker build \
+            --platform linux/arm64 \
+            --build-arg ALPINE_VERSION=${{ env.ALPINE_VERSION }} \
+            --build-arg KIWI_VERSION=${VERSION} \
+            --build-arg GO_VERSION=${{ env.GO_VERSION }} \
+            -t phddy/kiwi-mcp-server:${COMMIT_SHA}-arm64 \
+            .
+          docker push phddy/kiwi-mcp-server:${COMMIT_SHA}-arm64
+
+  create-manifest:
+    needs: [build-amd64, build-arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      
+      - name: Create and push manifest
+        run: |
+          VERSION=${KIWI_VERSION#v}
+          COMMIT_SHA=${GITHUB_SHA::7}
+          
+          # Version manifest
+          docker manifest create --amend phddy/kiwi-mcp-server:${VERSION} \
+            phddy/kiwi-mcp-server:${COMMIT_SHA}-amd64 \
+            phddy/kiwi-mcp-server:${COMMIT_SHA}-arm64
+          
+          # Latest manifest
+          docker manifest create --amend phddy/kiwi-mcp-server:latest \
+            phddy/kiwi-mcp-server:${COMMIT_SHA}-amd64 \
+            phddy/kiwi-mcp-server:${COMMIT_SHA}-arm64
+
+          docker manifest push phddy/kiwi-mcp-server:${VERSION}
+          docker manifest push phddy/kiwi-mcp-server:latest
